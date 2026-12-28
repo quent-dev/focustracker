@@ -72,6 +72,7 @@ test "old files without habits still load" {
         assert habit_name(loaded, 0) == "Drink water"
         assert is_done(loaded, 0)
         assert is_done(loaded, 4)
+        assert current_savings(loaded).name == "Sarelly Cash Savings"
     }
 }
 

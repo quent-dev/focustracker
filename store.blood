@@ -15,7 +15,7 @@ pub const HABITS: [str; 5] = [
 ]
 
 @derive(Copy, Eq)
-pub enum Pane { Today, Week, Month }
+pub enum Pane { Today, Week, Month, Savings }
 
 @derive(std.Json)
 pub struct DayLog {
@@ -31,6 +31,8 @@ pub struct Saved {
     pub habits: Vec<str>
     @std.Json(default)
     pub history: Vec<DayLog>
+    @std.Json(default)
+    pub projects: Vec<SavingsProject>
 }
 
 pub struct State {
@@ -38,9 +40,16 @@ pub struct State {
     pub habits: Vec<str>
     pub done: Vec<bool>
     pub history: Vec<DayLog>
+    pub projects: Vec<SavingsProject>
     pub path: str
     pub pane: Pane
     pub settings: bool
+    pub goal_draft: str
+    pub months_draft: str
+    pub amount_draft: str
+    pub note_draft: str
+    pub savings_error: str
+    pub goal_open: bool
 }
 
 pub fn default_name(i: u64) -> str {
@@ -61,15 +70,24 @@ pub fn blank_done(n: u64) -> Vec<bool> {
 
 pub fn fresh(day: str, path: str) -> State {
     let habits = default_habits()
-    State {
+    let state = State {
         day: day.clone()
         habits: habits.clone()
         done: blank_done(habits.len())
         history: []
+        projects: [seed_savings(day)]
         path: path.clone()
         pane: .Today
         settings: false
+        goal_draft: ""
+        months_draft: ""
+        amount_draft: ""
+        note_draft: ""
+        savings_error: ""
+        goal_open: true
     }
+    sync_savings_drafts(mut state)
+    state
 }
 
 pub fn habit_count(s: State) -> u64 {
@@ -320,6 +338,27 @@ priv fn cap_history(move history: Vec<DayLog>) -> Vec<DayLog> {
     history.slice(history.len() - HISTORY_CAP, history.len())
 }
 
+priv fn loaded_state(day: str, move habits: Vec<str>, move done: Vec<bool>, move history: Vec<DayLog>, move projects: Vec<SavingsProject>, path: str) -> State {
+    let state = State {
+        day: day.clone()
+        habits
+        done
+        history
+        projects: ensure_savings(move projects, day)
+        path: path.clone()
+        pane: .Today
+        settings: false
+        goal_draft: ""
+        months_draft: ""
+        amount_draft: ""
+        note_draft: ""
+        savings_error: ""
+        goal_open: true
+    }
+    sync_savings_drafts(mut state)
+    state
+}
+
 priv fn archive_day(move history: Vec<DayLog>, day: str, done: Vec<bool>) -> Vec<DayLog> {
     if day.is_empty() { return cap_history(move history) }
     let out: Vec<DayLog> = []
@@ -351,25 +390,9 @@ pub fn load(path: str, today: str) -> State needs { std.sys.Fs } {
     if saved.day != today {
         let history = archive_day(move saved.history, saved.day.clone(), done)
         let n = habits.len()
-        return State {
-            day: today.clone()
-            habits: move habits
-            done: blank_done(n)
-            history
-            path: path.clone()
-            pane: .Today
-            settings: false
-        }
+        return loaded_state(today, move habits, blank_done(n), history, move saved.projects, path)
     }
-    State {
-        day: today.clone()
-        habits
-        done
-        history: cap_history(move saved.history)
-        path: path.clone()
-        pane: .Today
-        settings: false
-    }
+    loaded_state(today, move habits, done, cap_history(move saved.history), move saved.projects, path)
 }
 
 pub fn save(s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -379,6 +402,7 @@ pub fn save(s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
         done: s.done.clone()
         habits: normalize_habits(s.habits.clone())
         history: s.history.clone()
+        projects: ensure_savings(s.projects.clone(), s.day)
     }
     std.sys.write_text(s.path, std.json.encode(saved))?
 }

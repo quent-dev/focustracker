@@ -10,12 +10,21 @@ pub enum Msg {
     Fewer
     More
     Rename { i: u64, name: str }
+    GoalDraft(str)
+    MonthsDraft(str)
+    AmountDraft(str)
+    NoteDraft(str)
+    ApplyGoal
+    ReviseGoal
+    CancelGoal
+    AddSaving
 }
 
 priv fn pane_from_index(i: u64) -> Pane {
     match i {
         1 => .Week
         2 => .Month
+        3 => .Savings
         _ => .Today
     }
 }
@@ -25,6 +34,7 @@ priv fn pane_index(p: Pane) -> u64 {
         .Today => 0
         .Week => 1
         .Month => 2
+        .Savings => 3
     }
 }
 
@@ -172,6 +182,113 @@ priv fn draw_month(s: State, mut v: ui.View<Msg>, muted: ui.StyleId, name: ui.St
     }
 }
 
+priv fn draw_saving_step(mut v: ui.View<Msg>, key: str, step: SavingStep, muted: ui.StyleId, name: ui.StyleId) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        v.row("${key}h", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("${key}d", step.day, muted)
+            v.space()
+            v.text("${key}a", format_money(step.cents), name)
+        }
+        v.text("${key}n", step.note, name)
+    }
+}
+
+priv fn draw_progress_line(mut v: ui.View<Msg>, key: str, label: str, saved: i64, target: i64, muted: ui.StyleId, name: ui.StyleId) {
+    let saved_text = format_money(saved)
+    let pct = savings_percent(saved, target)
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        v.row("${key}h", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("${key}l", label, name)
+            v.space()
+            v.text("${key}p", "$pct%", name)
+        }
+        if target > 0 {
+            let target_text = format_money(target)
+            v.text("${key}n", "$saved_text of $target_text", muted)
+        } else {
+            v.text("${key}n", saved_text, muted)
+        }
+        ui.kit.progress_bar(mut v, "${key}b", savings_ratio(saved, target), 0.0, .Dark)
+    }
+}
+
+priv fn draw_savings(s: State, mut v: ui.View<Msg>, card: ui.StyleId, muted: ui.StyleId, name: ui.StyleId, title: ui.StyleId) {
+    let project = current_savings(s)
+    let total = savings_total(s)
+    let today_saved = savings_on_day(s, s.day)
+    let week_saved = savings_this_week(s)
+    let month_saved = savings_this_month(s)
+    let daily = savings_daily_goal(s)
+    let weekly = savings_weekly_goal(s)
+    let monthly = savings_monthly_goal(s)
+    let end_day = savings_end_day(s)
+    v.col("save", ui.Box { gap: 14.0 }) { mut v =>
+        v.text("sname", project.name, title)
+        v.col("goal", ui.Box { style: card, gap: 10.0 }) { mut v =>
+            v.row("ghead", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text("glab", "Savings goal", muted)
+                v.space()
+                if project.goal_cents > 0 && !s.goal_open {
+                    ui.kit.button(mut v, "grevise", "Revise goal", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ReviseGoal)
+                }
+            }
+            if s.goal_open {
+                v.field("gamt", "Goal amount", s.goal_draft, ui.FieldSpec {}, { move text => Msg.GoalDraft(move text) })
+                v.field("gmon", "Months", s.months_draft, ui.FieldSpec {}, { move text => Msg.MonthsDraft(move text) })
+                v.row("gact", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    let set_label = if project.goal_cents > 0 { "Save goal" } else { "Set goal" }
+                    ui.kit.button(mut v, "gset", set_label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .ApplyGoal)
+                    if project.goal_cents > 0 {
+                        ui.kit.button(mut v, "gcancel", "Cancel", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .CancelGoal)
+                    }
+                }
+                if project.goal_cents <= 0 {
+                    v.text("gneed", "Set how much to save and over how many months.", muted)
+                }
+            } else {
+                let goal_text = format_money(project.goal_cents)
+                let week_text = format_money(weekly)
+                v.text("gspan", "$goal_text over ${project.months} months, through $end_day.", name)
+                v.text("gweek", "Weekly goal $week_text.", muted)
+            }
+            if !s.savings_error.is_empty() && s.goal_open {
+                v.text("gerr", s.savings_error, muted)
+            }
+        }
+        v.col("pace", ui.Box { style: card, gap: 12.0 }) { mut v =>
+            v.text("plab", "Progress", muted)
+            draw_progress_line(mut v, "pdaily", "Daily", today_saved, daily, muted, name)
+            draw_progress_line(mut v, "pweekly", "Weekly", week_saved, weekly, muted, name)
+            draw_progress_line(mut v, "pmonthly", "Monthly", month_saved, monthly, muted, name)
+            draw_progress_line(mut v, "ptotal", "Total", total, project.goal_cents, muted, name)
+            v.text("ppace", savings_pace_text(s), muted)
+        }
+        v.col("add", ui.Box { style: card, gap: 10.0 }) { mut v =>
+            v.text("alab", "Add a saving for today", muted)
+            v.field("aamt", "Amount", s.amount_draft, ui.FieldSpec {}, { move text => Msg.AmountDraft(move text) })
+            v.field("anote", "What you did", s.note_draft, ui.FieldSpec {}, { move text => Msg.NoteDraft(move text) })
+            ui.kit.button(mut v, "aadd", "Add saving", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .AddSaving)
+            if !s.savings_error.is_empty() && !s.goal_open {
+                v.text("aerr", s.savings_error, muted)
+            }
+        }
+        v.col("steps", ui.Box { style: card, gap: 10.0 }) { mut v =>
+            v.text("slab", "Steps", muted)
+            if project.steps.is_empty() {
+                v.text("sempty", "No savings recorded yet.", muted)
+            } else {
+                let n = project.steps.len()
+                for k in 0..n {
+                    let i = n - 1 - k
+                    if k > 0 { ui.kit.divider_h(mut v, "sd${k}", .Dark) }
+                    let step = project.steps[i].clone()
+                    draw_saving_step(mut v, "st${i}", step, muted, name)
+                }
+            }
+        }
+    }
+}
+
 priv fn draw_settings(s: State, mut v: ui.View<Msg>, card: ui.StyleId, muted: ui.StyleId, title: ui.StyleId) {
     let n = habit_count(s)
     v.row("shead", ui.Box { align: .Center }) { mut v =>
@@ -230,12 +347,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .OpenSettings)
             }
             v.text("day", s.day, muted)
-            ui.kit.segments(mut v, "panes", ["Today", "Week", "Month"], pane_index(s.pane), 280.0, .Dark, show_pane)
+            ui.kit.segments(mut v, "panes", ["Today", "Week", "Month", "Savings"], pane_index(s.pane), 400.0, .Dark, show_pane)
             v.scroll("body", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
                 match s.pane {
                     .Today => draw_today(s, mut v, card, muted)
                     .Week => draw_week(s, mut v, muted, name, day_label)
                     .Month => draw_month(s, mut v, muted, name, card)
+                    .Savings => draw_savings(s, mut v, card, muted, name, title)
                 }
             }
         }
@@ -251,6 +369,14 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Fewer => set_habit_count(mut s, habit_count(s) - 1)
         .More => set_habit_count(mut s, habit_count(s) + 1)
         .Rename { i, name } => rename_habit(mut s, i, move name)
+        .GoalDraft(text) => set_goal_draft(mut s, move text)
+        .MonthsDraft(text) => set_months_draft(mut s, move text)
+        .AmountDraft(text) => set_amount_draft(mut s, move text)
+        .NoteDraft(text) => set_note_draft(mut s, move text)
+        .ApplyGoal => apply_savings_goal(mut s)
+        .ReviseGoal => revise_savings_goal(mut s)
+        .CancelGoal => cancel_savings_goal(mut s)
+        .AddSaving => add_saving_step(mut s)
     }
     move cmds
 }
@@ -259,10 +385,13 @@ pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let path = state_path()
         let state = load_today(path)
+        save(state) catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("focus: could not save"),
+        }
         ui.run("Focus", 640.0, 720.0, state, draw, |mut s, move msg, move cmds| {
             let next = on(mut s, move msg, move cmds)
             save(s) catch {
-                std.sys.IoError { .. } => std.sys.Stdio.eprintln("focus: could not save today's habits"),
+                std.sys.IoError { .. } => std.sys.Stdio.eprintln("focus: could not save"),
             }
             move next
         })

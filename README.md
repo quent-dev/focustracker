@@ -4,7 +4,7 @@ Small personal native UI app in Blood. Blood is pre-alpha, so keep this out of p
 
 The window shows today's habit list. One click marks a habit done. Checks stay if you close and reopen the app on the same day. Settings lets you choose how many tasks to track and rename each one. Week and Month show GitHub-style blocks for each habit, filled in on days it was done.
 
-Savings, project steps, and summaries are later slices.
+Savings holds the Sarelly Cash Savings project. Set a dollar goal and how many months it covers; the app turns that into daily, weekly, and monthly targets. After the goal is set, the form collapses until you click Revise goal. Each day you can add how much you saved and what you did. The pane shows daily, weekly, monthly, and total progress as an amount against the target and as a percentage.
 
 ## Windows local testing
 
@@ -36,15 +36,15 @@ blood build focus.main -o focus.exe
 .\focus.exe
 ```
 
-The window title is **Focus**. Click a habit to mark it done or clear it. Use **Settings** to change the task count (1 to 12) and names. Use **Today**, **Week**, and **Month** to switch views.
+The window title is **Focus**. Click a habit to mark it done or clear it. Use **Settings** to change the task count (1 to 12) and names. Use **Today**, **Week**, **Month**, and **Savings** to switch views.
 
 ### Saved state on Windows
 
-Checks, task names, and history are stored in:
+Checks, task names, history, and Sarelly Cash Savings are stored in:
 
 `%LOCALAPPDATA%\focus-tracker\today.json`
 
-If `LOCALAPPDATA` is unset, the app uses `%USERPROFILE%\AppData\Local\focus-tracker\today.json`. Set `FOCUS_TRACKER_STATE` to use a different file. The file records the local calendar day. Opening the app on a later day starts that day's list unchecked and keeps earlier days for the Week and Month views.
+If `LOCALAPPDATA` is unset, the app uses `%USERPROFILE%\AppData\Local\focus-tracker\today.json`. Set `FOCUS_TRACKER_STATE` to use a different file. The file records the local calendar day. Opening the app on a later day starts that day's list unchecked and keeps earlier days for the Week and Month views. Savings steps and the goal stay with the project.
 
 ## Linux
 
@@ -71,7 +71,7 @@ On some Linux VMs the default `clang` is older than 19, and `wgpu-clang` looks f
 
 ### Saved state on Linux
 
-Checks, task names, and history are stored in:
+Checks, task names, history, and Sarelly Cash Savings are stored in:
 
 `$XDG_DATA_HOME/focus-tracker/today.json`
 

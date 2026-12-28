@@ -1,0 +1,150 @@
+namespace focus
+
+test "fresh day seeds Sarelly Cash Savings" {
+    let s = fresh("2026-12-28", "/today.json")
+    let project = current_savings(s)
+    assert project.name == "Sarelly Cash Savings"
+    assert project.goal_cents == 0
+    assert project.months == DEFAULT_SAVINGS_MONTHS
+    assert project.start_day == "2026-12-28"
+    assert project.steps.len() == 0
+    assert s.months_draft == "3"
+}
+
+test "money parsing keeps cents and rejects junk" {
+    assert parse_money("12") == .Some(1200)
+    assert parse_money("12.5") == .Some(1250)
+    assert parse_money("12.50") == .Some(1250)
+    assert parse_money("$12.05") == .Some(1205)
+    assert parse_money("1,200.00") == .Some(120000)
+    assert parse_money("") is .None
+    assert parse_money("12.555") is .None
+    assert parse_money("abc") is .None
+    assert format_money(1205) == "$12.05"
+    assert format_money(0) == "$0.00"
+    assert format_money(30000000) == "$300,000.00"
+    assert format_amount(25200) == "252.00"
+    assert format_money_draft("300000") == "300,000"
+    assert format_money_draft("300000.5") == "300,000.5"
+}
+
+test "a three month goal makes a weekly target" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_goal_draft(mut s, "900")
+    set_months_draft(mut s, "3")
+    apply_savings_goal(mut s)
+    let project = current_savings(s)
+    assert project.goal_cents == 90000
+    assert project.months == 3
+    assert savings_end_day(s) == "2027-03-28"
+    assert savings_span_days(s) == 90
+    assert savings_weekly_goal(s) == 7000
+    assert savings_daily_goal(s) == 1000
+    assert savings_monthly_goal(s) == 30000
+    assert savings_expected(s) == 1000
+    assert !s.goal_open
+    assert s.goal_draft == "900.00"
+}
+
+test "adding a step records the amount and note" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_goal_draft(mut s, "900")
+    apply_savings_goal(mut s)
+    set_amount_draft(mut s, "12.50")
+    set_note_draft(mut s, "Cancelled unused software")
+    add_saving_step(mut s)
+    assert savings_total(s) == 1250
+    assert savings_on_day(s, "2026-12-28") == 1250
+    assert savings_this_week(s) == 1250
+    assert savings_this_month(s) == 1250
+    assert savings_percent(1250, 90000) == 1
+    let project = current_savings(s)
+    assert project.steps.len() == 1
+    assert project.steps[0].note == "Cancelled unused software"
+    assert s.amount_draft.is_empty()
+    assert s.note_draft.is_empty()
+    assert savings_pace_text(s).contains("ahead")
+}
+
+test "bad savings entries stay out of the log" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_amount_draft(mut s, "0")
+    set_note_draft(mut s, "Nothing")
+    add_saving_step(mut s)
+    assert current_savings(s).steps.len() == 0
+    assert s.savings_error.contains("amount")
+    set_amount_draft(mut s, "5")
+    set_note_draft(mut s, "   ")
+    add_saving_step(mut s)
+    assert current_savings(s).steps.len() == 0
+    assert s.savings_error.contains("step")
+}
+
+test "goal drafts add thousand separators while typing" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_goal_draft(mut s, "300000")
+    set_amount_draft(mut s, "1200.5")
+    set_note_draft(mut s, "Cut ")
+    assert s.goal_draft == "300,000"
+    assert s.amount_draft == "1,200.5"
+    assert s.note_draft == "Cut "
+}
+
+test "revise goal stays closed until asked" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_goal_draft(mut s, "300000")
+    apply_savings_goal(mut s)
+    assert !s.goal_open
+    revise_savings_goal(mut s)
+    assert s.goal_open
+    assert s.goal_draft == "300,000.00"
+    set_goal_draft(mut s, "250000")
+    cancel_savings_goal(mut s)
+    assert !s.goal_open
+    assert current_savings(s).goal_cents == 30000000
+}
+
+test "savings persist across reload and a new day" {
+    provide { std.sys.MemFs } {
+        let s = fresh("2026-12-27", "/today.json")
+        set_goal_draft(mut s, "900")
+        set_months_draft(mut s, "3")
+        apply_savings_goal(mut s)
+        set_amount_draft(mut s, "40")
+        set_note_draft(mut s, "Switched vendors")
+        add_saving_step(mut s)
+        save(s)?
+        let same = load("/today.json", "2026-12-27")
+        assert current_savings(same).goal_cents == 90000
+        assert savings_total(same) == 4000
+        let next = load("/today.json", "2026-12-28")
+        assert next.day == "2026-12-28"
+        assert done_count(next) == 0
+        assert current_savings(next).goal_cents == 90000
+        assert savings_total(next) == 4000
+        assert savings_on_day(next, "2026-12-27") == 4000
+        assert savings_on_day(next, "2026-12-28") == 0
+    }
+}
+
+test "old files without projects still seed Sarelly Cash Savings" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/today.json", "{\"day\":\"2026-12-28\",\"done\":[true,false,false,false,true]}")?
+        let loaded = load("/today.json", "2026-12-28")
+        assert current_savings(loaded).name == "Sarelly Cash Savings"
+        assert habit_count(loaded) == 5
+        assert is_done(loaded, 0)
+        assert loaded.goal_open
+    }
+}
+
+test "saved XRD Cash Savings loads as Sarelly and keeps the goal" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/today.json", "{\"day\":\"2026-12-28\",\"done\":[true,false,false,false,true],\"projects\":[{\"name\":\"XRD Cash Savings\",\"goal_cents\":30000000,\"months\":3,\"start_day\":\"2026-12-28\",\"steps\":[]}]}")?
+        let loaded = load("/today.json", "2026-12-28")
+        assert current_savings(loaded).name == "Sarelly Cash Savings"
+        assert current_savings(loaded).goal_cents == 30000000
+        assert !loaded.goal_open
+        assert loaded.goal_draft == "300,000.00"
+    }
+}

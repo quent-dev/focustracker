@@ -1,7 +1,7 @@
 namespace focus
 
 priv fn scene() -> ui.Scene<Msg> {
-    ui.Scene.open<Msg>(128, 640.0, 720.0)
+    ui.Scene.open<Msg>(128, 640.0, 1100.0)
 }
 
 priv fn click_id(mut s: State, id: ui.Id) {
@@ -70,4 +70,46 @@ test "month view draws a block for the first habit" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let name = ui.key("root").child("body").child("monthv").child("mr0").child("h0").child("mn0")
     assert w.a11y.node(name) is .Some
+}
+
+test "savings view draws the Sarelly Cash Savings project" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_pane(mut s, .Savings)
+    let w = scene()
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let name = ui.key("root").child("body").child("save").child("sname")
+    assert w.a11y.node(name) is .Some
+    let daily = ui.key("root").child("body").child("save").child("pace").child("pdaily").child("pdailyb")
+    assert w.a11y.node(daily) is .Some
+}
+
+test "a saved goal collapses until Revise goal" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_pane(mut s, .Savings)
+    set_goal_draft(mut s, "300000")
+    apply_savings_goal(mut s)
+    let w = scene()
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let field = ui.key("root").child("body").child("save").child("goal").child("gamt")
+    assert w.a11y.node(field) is .None
+    click_id(mut s, ui.key("root").child("body").child("save").child("goal").child("ghead").child("grevise"))
+    assert s.goal_open
+}
+
+test "clicking Savings opens the savings pane" {
+    let s = fresh("2026-12-28", "/today.json")
+    click_id(mut s, ui.key("root").child("panes").child("items").child("Savings"))
+    assert s.pane is .Savings
+}
+
+test "adding a saving from the pane records the step" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_pane(mut s, .Savings)
+    set_amount_draft(mut s, "15")
+    set_note_draft(mut s, "Used the cheaper supplier")
+    click_id(mut s, ui.key("root").child("body").child("save").child("add").child("aadd"))
+    assert savings_total(s) == 1500
+    assert current_savings(s).steps[0].note == "Used the cheaper supplier"
 }
