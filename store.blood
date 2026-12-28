@@ -1,7 +1,10 @@
-/// Daily habit list, toggle, and same-day persistence.
+/// Daily habit list, custom names, history, and same-day persistence.
 namespace focus
 
-pub const HABIT_COUNT: u64 = 5
+pub const DEFAULT_HABIT_COUNT: u64 = 5
+pub const MIN_HABITS: u64 = 1
+pub const MAX_HABITS: u64 = 12
+pub const HISTORY_CAP: u64 = 400
 
 pub const HABITS: [str; 5] = [
     "Drink water",
@@ -11,28 +14,70 @@ pub const HABITS: [str; 5] = [
     "Plan tomorrow",
 ]
 
+@derive(Copy, Eq)
+pub enum Pane { Today, Week, Month }
+
+@derive(std.Json)
+pub struct DayLog {
+    pub day: str
+    pub done: Vec<bool>
+}
+
 @derive(std.Json)
 pub struct Saved {
     pub day: str
     pub done: Vec<bool>
+    @std.Json(default)
+    pub habits: Vec<str>
+    @std.Json(default)
+    pub history: Vec<DayLog>
 }
 
 pub struct State {
     pub day: str
+    pub habits: Vec<str>
     pub done: Vec<bool>
+    pub history: Vec<DayLog>
     pub path: str
+    pub pane: Pane
+    pub settings: bool
 }
 
-pub fn blank_done() -> Vec<bool> {
-    Vec.filled(HABIT_COUNT, false)
+pub fn default_name(i: u64) -> str {
+    if i < HABITS.len() { HABITS[i].clone() } else { "Habit ${i + 1}" }
+}
+
+pub fn default_habits() -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..DEFAULT_HABIT_COUNT {
+        out.push(default_name(i))
+    }
+    out
+}
+
+pub fn blank_done(n: u64) -> Vec<bool> {
+    Vec.filled(n, false)
 }
 
 pub fn fresh(day: str, path: str) -> State {
-    State { day: day.clone(), done: blank_done(), path: path.clone() }
+    let habits = default_habits()
+    State {
+        day: day.clone()
+        habits: habits.clone()
+        done: blank_done(habits.len())
+        history: []
+        path: path.clone()
+        pane: .Today
+        settings: false
+    }
 }
 
-pub fn habit_name(i: u64) -> str {
-    if i < HABIT_COUNT { HABITS[i] } else { "" }
+pub fn habit_count(s: State) -> u64 {
+    s.habits.len()
+}
+
+pub fn habit_name(s: State, i: u64) -> str {
+    s.habits.get_cloned(i) ?? ""
 }
 
 pub fn done_count(s: State) -> u64 {
@@ -52,12 +97,113 @@ pub fn toggle(mut s: State, i: u64) {
     s.done[i] = !s.done[i]
 }
 
+pub fn set_pane(mut s: State, pane: Pane) {
+    s.pane = pane
+    close_settings(mut s)
+}
+
+pub fn open_settings(mut s: State) {
+    s.settings = true
+}
+
+pub fn close_settings(mut s: State) {
+    s.habits = normalize_habits(s.habits.clone())
+    s.settings = false
+}
+
+pub fn set_habit_count(mut s: State, n: u64) {
+    let count = std.num.clamp(n, MIN_HABITS, MAX_HABITS)
+    while s.habits.len() < count {
+        let i = s.habits.len()
+        s.habits.push(default_name(i))
+        s.done.push(false)
+    }
+    if s.habits.len() > count {
+        s.habits.truncate(count)
+        s.done.truncate(count)
+    }
+}
+
+pub fn rename_habit(mut s: State, i: u64, move name: str) {
+    if i >= s.habits.len() { return }
+    s.habits[i] = name
+}
+
 pub fn today_key() -> str needs { std.sys.Clock } {
     let ts = std.sys.Clock.wall()
     let dt = try { std.time.local(ts)? } catch {
         std.sys.IoError { .. } => std.time.utc(ts),
     }
     std.time.format_date(dt.date)
+}
+
+pub fn parse_day(day: str) -> Option<std.time.Date> {
+    try { .Some(std.time.parse_date(day)?) } catch {
+        std.Malformed { .. } => .None,
+    }
+}
+
+pub fn weekday_index(w: std.time.Weekday) -> u64 {
+    match w {
+        .Mon => 0
+        .Tue => 1
+        .Wed => 2
+        .Thu => 3
+        .Fri => 4
+        .Sat => 5
+        .Sun => 6
+    }
+}
+
+pub fn week_days(day: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(date) = parse_day(day) else { return out }
+    let start = std.time.add_days(date, 0 - weekday_index(std.time.weekday(date)).to_i64())
+    for i in 0..7 {
+        out.push(std.time.format_date(std.time.add_days(start, i.to_i64())))
+    }
+    out
+}
+
+pub fn month_title(day: str) -> str {
+    let .Some(date) = parse_day(day) else { return day.clone() }
+    "${std.time.month_long(date.month)} ${date.year}"
+}
+
+pub fn month_cells(day: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(date) = parse_day(day) else { return out }
+    let .Some(one) = std.time.Day.check(1) else { return out }
+    let first = try { std.time.date(date.year, date.month, one)? } catch {
+        std.Malformed { .. } => return out,
+    }
+    let lead = weekday_index(std.time.weekday(first))
+    for _ in 0..lead {
+        out.push("")
+    }
+    let dim = std.time.days_in_month(date.year, date.month)
+    for n in 1..=dim.to_u64() {
+        let .Some(d) = std.time.Day.check(n.to_u8()) else { continue }
+        let cell = try { std.time.date(date.year, date.month, d)? } catch {
+            std.Malformed { .. } => continue,
+        }
+        out.push(std.time.format_date(cell))
+    }
+    while out.len() % 7 != 0 {
+        out.push("")
+    }
+    out
+}
+
+pub fn was_done_on(s: State, day: str, i: u64) -> bool {
+    if day.is_empty() { return false }
+    if day == s.day { return is_done(s, i) }
+    for log in s.history {
+        if log.day == day {
+            return log.done.get_cloned(i) ?? false
+        }
+    }
+    false
 }
 
 priv fn nonempty_env(name: str) -> Option<str> needs { std.sys.Env } {
@@ -145,13 +291,51 @@ priv fn ensure_parent(path: str) needs { std.sys.Fs } fails { std.sys.IoError } 
     }
 }
 
-priv fn normalize_done(move done: Vec<bool>) -> Vec<bool> {
-    let out = blank_done()
-    let n = std.num.min(done.len(), HABIT_COUNT)
+priv fn normalize_habits(move habits: Vec<str>) -> Vec<str> {
+    if habits.is_empty() { return default_habits() }
+    let n = std.num.clamp(habits.len(), MIN_HABITS, MAX_HABITS)
+    let out: Vec<str> = []
+    for i in 0..n {
+        let name = if i < habits.len() { habits[i].trim() } else { "" }
+        if name.is_empty() {
+            out.push(default_name(i))
+        } else {
+            out.push(name)
+        }
+    }
+    out
+}
+
+priv fn normalize_done(habits: Vec<str>, move done: Vec<bool>) -> Vec<bool> {
+    let out = blank_done(habits.len())
+    let n = std.num.min(done.len(), habits.len())
     for i in 0..n {
         out[i] = done[i]
     }
     out
+}
+
+priv fn cap_history(move history: Vec<DayLog>) -> Vec<DayLog> {
+    if history.len() <= HISTORY_CAP { return history }
+    history.slice(history.len() - HISTORY_CAP, history.len())
+}
+
+priv fn archive_day(move history: Vec<DayLog>, day: str, done: Vec<bool>) -> Vec<DayLog> {
+    if day.is_empty() { return cap_history(move history) }
+    let out: Vec<DayLog> = []
+    let replaced = false
+    for log in history {
+        if log.day == day {
+            out.push(DayLog { day: day.clone(), done: done.clone() })
+            replaced = true
+        } else {
+            out.push(log.clone())
+        }
+    }
+    if !replaced {
+        out.push(DayLog { day: day.clone(), done: done.clone() })
+    }
+    cap_history(move out)
 }
 
 pub fn load(path: str, today: str) -> State needs { std.sys.Fs } {
@@ -162,15 +346,40 @@ pub fn load(path: str, today: str) -> State needs { std.sys.Fs } {
     let saved = std.json.decode<Saved>(text) catch {
         std.json.Bad { .. } => return fresh(today, path),
     }
+    let habits = normalize_habits(move saved.habits)
+    let done = normalize_done(habits, move saved.done)
     if saved.day != today {
-        return fresh(today, path)
+        let history = archive_day(move saved.history, saved.day.clone(), done)
+        let n = habits.len()
+        return State {
+            day: today.clone()
+            habits: move habits
+            done: blank_done(n)
+            history
+            path: path.clone()
+            pane: .Today
+            settings: false
+        }
     }
-    State { day: today.clone(), done: normalize_done(move saved.done), path: path.clone() }
+    State {
+        day: today.clone()
+        habits
+        done
+        history: cap_history(move saved.history)
+        path: path.clone()
+        pane: .Today
+        settings: false
+    }
 }
 
 pub fn save(s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
     ensure_parent(s.path)?
-    let saved = Saved { day: s.day.clone(), done: s.done.clone() }
+    let saved = Saved {
+        day: s.day.clone()
+        done: s.done.clone()
+        habits: normalize_habits(s.habits.clone())
+        history: s.history.clone()
+    }
     std.sys.write_text(s.path, std.json.encode(saved))?
 }
 

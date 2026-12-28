@@ -3,9 +3,10 @@ namespace focus
 test "fresh day starts unchecked" {
     let s = fresh("2026-12-28", "/today.json")
     assert s.day == "2026-12-28"
-    assert s.done.len() == HABIT_COUNT
+    assert habit_count(s) == DEFAULT_HABIT_COUNT
+    assert s.done.len() == DEFAULT_HABIT_COUNT
     assert done_count(s) == 0
-    assert habit_name(0) == "Drink water"
+    assert habit_name(s, 0) == "Drink water"
 }
 
 test "toggle marks one habit done and undoes it" {
@@ -47,6 +48,8 @@ test "a new day clears yesterday's checks" {
         let loaded = load("/today.json", "2026-12-28")
         assert loaded.day == "2026-12-28"
         assert done_count(loaded) == 0
+        assert was_done_on(loaded, "2026-12-27", 1)
+        assert !was_done_on(loaded, "2026-12-27", 0)
     }
 }
 
@@ -59,6 +62,75 @@ test "missing or broken files start a fresh day" {
         assert broken.day == "2026-12-28"
         assert done_count(broken) == 0
     }
+}
+
+test "old files without habits still load" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/today.json", "{\"day\":\"2026-12-28\",\"done\":[true,false,false,false,true]}")?
+        let loaded = load("/today.json", "2026-12-28")
+        assert habit_count(loaded) == 5
+        assert habit_name(loaded, 0) == "Drink water"
+        assert is_done(loaded, 0)
+        assert is_done(loaded, 4)
+    }
+}
+
+test "custom names and count persist" {
+    provide { std.sys.MemFs } {
+        let s = fresh("2026-12-28", "/today.json")
+        set_habit_count(mut s, 3)
+        rename_habit(mut s, 0, "Walk")
+        rename_habit(mut s, 2, "Long stretch")
+        toggle(mut s, 1)
+        save(s)?
+        let loaded = load("/today.json", "2026-12-28")
+        assert habit_count(loaded) == 3
+        assert habit_name(loaded, 0) == "Walk"
+        assert habit_name(loaded, 2) == "Long stretch"
+        assert is_done(loaded, 1)
+    }
+}
+
+test "habit count stays between 1 and 12" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_habit_count(mut s, 0)
+    assert habit_count(s) == MIN_HABITS
+    set_habit_count(mut s, 99)
+    assert habit_count(s) == MAX_HABITS
+    assert habit_name(s, 5) == "Habit 6"
+}
+
+test "rename keeps spaces while editing" {
+    let s = fresh("2026-12-28", "/today.json")
+    rename_habit(mut s, 0, "Drink ")
+    assert habit_name(s, 0) == "Drink "
+    rename_habit(mut s, 0, "Drink water")
+    assert habit_name(s, 0) == "Drink water"
+}
+
+test "closing settings trims names and restores blanks" {
+    let s = fresh("2026-12-28", "/today.json")
+    rename_habit(mut s, 0, "  Walk  ")
+    rename_habit(mut s, 1, "   ")
+    close_settings(mut s)
+    assert habit_name(s, 0) == "Walk"
+    assert habit_name(s, 1) == "Move for 20 minutes"
+}
+
+test "week days start on Monday" {
+    let days = week_days("2026-12-28")
+    assert days.len() == 7
+    assert days[0] == "2026-12-28"
+    assert days[6] == "2027-01-03"
+}
+
+test "month cells pad to full weeks" {
+    let cells = month_cells("2026-12-28")
+    assert cells.len() % 7 == 0
+    assert cells.len() >= 31
+    assert cells.contains("2026-12-01")
+    assert cells.contains("2026-12-31")
+    assert month_title("2026-12-28") == "December 2026"
 }
 
 test "today_key uses the local calendar date" {

@@ -2,9 +2,9 @@
 
 Small personal native UI app in Blood. Blood is pre-alpha, so keep this out of production use. It is a local learning app for trying the daily habit checklist on your own machine.
 
-Phase 1, first slice: a native window with a short daily habit list. One click marks a habit done. Checks stay if you close and reopen the app on the same day.
+The window shows today's habit list. One click marks a habit done. Checks stay if you close and reopen the app on the same day. Settings lets you choose how many tasks to track and rename each one. Week and Month show GitHub-style blocks for each habit, filled in on days it was done.
 
-Habit editing, weekly view, savings, project steps, and summaries are later slices.
+Savings, project steps, and summaries are later slices.
 
 ## Windows local testing
 
@@ -36,15 +36,15 @@ blood build focus.main -o focus.exe
 .\focus.exe
 ```
 
-The window title is **Focus**. Click a habit to mark it done or clear it.
+The window title is **Focus**. Click a habit to mark it done or clear it. Use **Settings** to change the task count (1 to 12) and names. Use **Today**, **Week**, and **Month** to switch views.
 
 ### Saved state on Windows
 
-Checks are stored in:
+Checks, task names, and history are stored in:
 
 `%LOCALAPPDATA%\focus-tracker\today.json`
 
-If `LOCALAPPDATA` is unset, the app uses `%USERPROFILE%\AppData\Local\focus-tracker\today.json`. Set `FOCUS_TRACKER_STATE` to use a different file. The file records the local calendar day. Opening the app on a later day starts that day's list unchecked.
+If `LOCALAPPDATA` is unset, the app uses `%USERPROFILE%\AppData\Local\focus-tracker\today.json`. Set `FOCUS_TRACKER_STATE` to use a different file. The file records the local calendar day. Opening the app on a later day starts that day's list unchecked and keeps earlier days for the Week and Month views.
 
 ## Linux
 
@@ -71,7 +71,7 @@ On some Linux VMs the default `clang` is older than 19, and `wgpu-clang` looks f
 
 ### Saved state on Linux
 
-Checks are stored in:
+Checks, task names, and history are stored in:
 
 `$XDG_DATA_HOME/focus-tracker/today.json`
 

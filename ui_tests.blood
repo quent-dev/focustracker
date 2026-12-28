@@ -1,20 +1,27 @@
 namespace focus
 
-priv fn click_habit(mut s: State, i: u64) {
-    let w = ui.Scene.open<Msg>(64, 420.0, 480.0)
+priv fn scene() -> ui.Scene<Msg> {
+    ui.Scene.open<Msg>(128, 640.0, 720.0)
+}
+
+priv fn click_id(mut s: State, id: ui.Id) {
+    let w = scene()
     let sh = ui.Window.headless(.Dark)
     let text = ui.OutlineText {}
     let _ = w.step_with(s, mut sh, text, draw)
-    let id = ui.key("root").child("card").child("h${i}").child("action")
     w.input_with(mut s, .Activate { id }, draw, on)
+}
+
+priv fn click_habit(mut s: State, i: u64) {
+    click_id(mut s, ui.key("root").child("body").child("card").child("h${i}").child("action"))
 }
 
 test "drawing the checklist builds habit rows" {
     let s = fresh("2026-12-28", "/today.json")
-    let w = ui.Scene.open<Msg>(64, 420.0, 480.0)
+    let w = scene()
     let sh = ui.Window.headless(.Dark)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    let first = ui.key("root").child("card").child("h0").child("action")
+    let first = ui.key("root").child("body").child("card").child("h0").child("action")
     assert w.a11y.node(first) is .Some
 }
 
@@ -30,4 +37,37 @@ test "clicking a checked habit clears it" {
     toggle(mut s, 3)
     click_habit(mut s, 3)
     assert !is_done(s, 3)
+}
+
+test "settings opens from the header button" {
+    let s = fresh("2026-12-28", "/today.json")
+    click_id(mut s, ui.key("root").child("head").child("settings"))
+    assert s.settings
+}
+
+test "settings can add a task" {
+    let s = fresh("2026-12-28", "/today.json")
+    open_settings(mut s)
+    click_id(mut s, ui.key("root").child("sbody").child("scard").child("count").child("more"))
+    assert habit_count(s) == 6
+}
+
+test "week view draws a block for each habit day" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_pane(mut s, .Week)
+    let w = scene()
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let name = ui.key("root").child("body").child("week").child("h0").child("wn0")
+    assert w.a11y.node(name) is .Some
+}
+
+test "month view draws a block for the first habit" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_pane(mut s, .Month)
+    let w = scene()
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let name = ui.key("root").child("body").child("monthv").child("mr0").child("h0").child("mn0")
+    assert w.a11y.node(name) is .Some
 }

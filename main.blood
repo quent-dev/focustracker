@@ -1,14 +1,214 @@
-/// Native daily habit checklist.
+/// Native daily habit checklist with settings and history views.
 namespace focus
 
-@derive(Copy, Eq) pub enum Msg { Toggle(u64) }
+@derive(Eq)
+pub enum Msg {
+    Toggle(u64)
+    Show(u64)
+    OpenSettings
+    CloseSettings
+    Fewer
+    More
+    Rename { i: u64, name: str }
+}
+
+priv fn pane_from_index(i: u64) -> Pane {
+    match i {
+        1 => .Week
+        2 => .Month
+        _ => .Today
+    }
+}
+
+priv fn pane_index(p: Pane) -> u64 {
+    match p {
+        .Today => 0
+        .Week => 1
+        .Month => 2
+    }
+}
+
+priv fn show_pane(i: u64) -> Msg {
+    .Show(i)
+}
+
+priv fn done_fill() -> ui.Color {
+    ui.Color.srgb(63, 185, 80, 1.0)
+}
+
+priv fn empty_fill() -> ui.Color {
+    ui.Color.srgb(33, 38, 45, 1.0)
+}
+
+priv fn future_fill() -> ui.Color {
+    ui.Color.srgb(22, 27, 34, 1.0)
+}
+
+priv fn draw_cell(mut v: ui.View<Msg>, key: str, day: str, today: str, done: bool, size: f32) {
+    if day.is_empty() {
+        v.rect(key, ui.Box { w: .Fixed(size), h: .Fixed(size) })
+        return
+    }
+    let fill = if day > today {
+        future_fill()
+    } else if done {
+        done_fill()
+    } else {
+        empty_fill()
+    }
+    let border = if day == today { ui.Theme.dark().accent } else { ui.Theme.dark().border }
+    let st = v.style(ui.Style {
+        radius: 4.0
+        bg: .Some(fill)
+        border_w: 1.0
+        border: .Some(border)
+    })
+    v.rect(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: st })
+}
+
+priv fn weekday_letter(day: str) -> str {
+    let .Some(date) = parse_day(day) else { return "" }
+    match std.time.weekday(date) {
+        .Mon => "M"
+        .Tue => "T"
+        .Wed => "W"
+        .Thu => "T"
+        .Fri => "F"
+        .Sat => "S"
+        .Sun => "S"
+    }
+}
+
+priv fn draw_today(s: State, mut v: ui.View<Msg>, card: ui.StyleId, muted: ui.StyleId) {
+    let n = habit_count(s)
+    let done = done_count(s)
+    v.col("top", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            v.text("count", "${done} of $n", muted)
+        }
+        let progress = if n == 0 { 0.0 } else { done.to_f32() / n.to_f32() }
+        ui.kit.progress_bar(mut v, "bar", progress, 0.0, .Dark)
+    }
+    v.col("card", ui.Box { style: card, gap: 2.0 }) { mut v =>
+        for i in 0..n {
+            if i > 0 { ui.kit.divider_h(mut v, "d${i}", .Dark) }
+            let mark: ui.kit.CheckState = if is_done(s, i) { .Checked } else { .Unchecked }
+            ui.kit.checkbox(mut v, "h${i}", habit_name(s, i), mark, .Toggle(i), .Dark)
+        }
+    }
+    v.text("hint", "Click a habit to mark it done. Checks stay for today.", muted)
+}
+
+priv fn draw_week(s: State, mut v: ui.View<Msg>, muted: ui.StyleId, name: ui.StyleId, day_label: ui.StyleId) {
+    let days = week_days(s.day)
+    let name_w = 156.0
+    let col_w = 34.0
+    let cell = 20.0
+    v.col("week", ui.Box { gap: 12.0 }) { mut v =>
+        v.text("range", "This week", muted)
+        v.row("wdays", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.spacer("wlab", ui.Sizing.fixed(name_w), ui.Sizing.hug())
+            for d in 0..days.len() {
+                v.text_box("wd${d}", weekday_letter(days[d]), ui.Sizing.fixed(col_w), ui.Sizing.hug(), day_label)
+            }
+        }
+        for i in 0..habit_count(s) {
+            v.row("h${i}", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text_box("wn${i}", habit_name(s, i), ui.Sizing.fixed(name_w), ui.Sizing.hug(), name)
+                for d in 0..days.len() {
+                    v.col("wc${i}_${d}", ui.Box { w: .Fixed(col_w), align: .Center }) { mut v =>
+                        draw_cell(mut v, "w${i}_${d}", days[d], s.day, was_done_on(s, days[d], i), cell)
+                    }
+                }
+            }
+        }
+        v.text("whint", "Filled blocks are days that habit was done.", muted)
+    }
+}
+
+priv fn draw_month_habit(s: State, mut v: ui.View<Msg>, i: u64, cells: Vec<str>, muted: ui.StyleId, name: ui.StyleId, card: ui.StyleId) {
+    let weeks = cells.len() / 7
+    let cell = 13.0
+    v.col("h${i}", ui.Box { w: .Fill, style: card, gap: 8.0 }) { mut v =>
+        v.text("mn${i}", habit_name(s, i), name)
+        v.row("mg${i}", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            v.col("mlab${i}", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                let labels = ["M", "T", "W", "T", "F", "S", "S"]
+                for r in 0..7 {
+                    v.text_box("md${i}_${r}", labels[r], ui.Sizing.fixed(12.0), ui.Sizing.fixed(cell), muted)
+                }
+            }
+            for w in 0..weeks {
+                v.col("mw${i}_${w}", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                    for r in 0..7 {
+                        let ix = w * 7 + r
+                        let day = if ix < cells.len() { cells[ix].clone() } else { "" }
+                        draw_cell(mut v, "m${i}_${w}_${r}", day, s.day, was_done_on(s, day, i), cell)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_month(s: State, mut v: ui.View<Msg>, muted: ui.StyleId, name: ui.StyleId, card: ui.StyleId) {
+    let cells = month_cells(s.day)
+    let n = habit_count(s)
+    let rows = (n + 1) / 2
+    v.col("monthv", ui.Box { gap: 12.0 }) { mut v =>
+        v.text("month", month_title(s.day), muted)
+        for r in 0..rows {
+            let left = r * 2
+            v.row("mr${r}", ui.Box { w: .Fill, gap: 12.0, align: .Start }) { mut v =>
+                draw_month_habit(s, mut v, left, cells, muted, name, card)
+                if left + 1 < n {
+                    draw_month_habit(s, mut v, left + 1, cells, muted, name, card)
+                } else {
+                    v.spacer("mempty${r}", ui.Sizing.fill(), ui.Sizing.hug())
+                }
+            }
+        }
+        v.text("mhint", "Each square is a day. Green means that habit was done.", muted)
+    }
+}
+
+priv fn draw_settings(s: State, mut v: ui.View<Msg>, card: ui.StyleId, muted: ui.StyleId, title: ui.StyleId) {
+    let n = habit_count(s)
+    v.row("shead", ui.Box { align: .Center }) { mut v =>
+        v.text("stitle", "Settings", title)
+        v.space()
+        ui.kit.button(mut v, "back", "Done", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .CloseSettings)
+    }
+    v.col("scard", ui.Box { style: card, gap: 12.0 }) { mut v =>
+        v.row("count", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            v.text("clab", "Tasks to track", muted)
+            v.space()
+            ui.kit.button(mut v, "fewer", "-", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: n <= MIN_HABITS }, .Dark, .Fewer)
+            v.text("cnum", "$n", title)
+            ui.kit.button(mut v, "more", "+", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: n >= MAX_HABITS }, .Dark, .More)
+        }
+        ui.kit.divider_h(mut v, "sdiv", .Dark)
+        for i in 0..n {
+            v.col("name${i}", ui.Box { gap: 4.0 }) { mut v =>
+                v.text("nl${i}", "Task ${i + 1}", muted)
+                v.field("n${i}", "Task ${i + 1}", habit_name(s, i), ui.FieldSpec {}, { move name => Msg.Rename { i, name: move name } })
+            }
+        }
+    }
+    v.text("shint", "Rename a task or change how many you track. History stays with each slot.", muted)
+}
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    let done = done_count(s)
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(28.0) })
     let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let name = v.style(ui.Style { color: .Some(t.text) })
+    let day_label = v.style(ui.Style {
+        color: .Some(t.muted)
+        font: ui.Font.aligned(12.0, 0, .Center)
+        text_align: .Some(.Center)
+    })
     let card = v.style(ui.Style {
         radius: 12.0
         corners: .Squircle
@@ -19,30 +219,38 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         pad: ui.Insets.xy(12.0, 8.0)
     })
     v.col("root", ui.Box { h: .Fill, gap: 18.0, style: root }) { mut v =>
-        v.col("top", ui.Box { gap: 8.0 }) { mut v =>
-            v.row("head", ui.Box { align: .Center }) { mut v =>
-                v.text("title", "Today", title)
+        if s.settings {
+            v.scroll("sbody", ui.Box { h: .Fill }) { mut v =>
+                draw_settings(s, mut v, card, muted, title)
+            }
+        } else {
+            v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                v.text("title", "Focus", title)
                 v.space()
-                v.text("count", "${done} of $HABIT_COUNT", muted)
+                ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .OpenSettings)
             }
             v.text("day", s.day, muted)
-            let progress = if HABIT_COUNT == 0 { 0.0 } else { done.to_f32() / HABIT_COUNT.to_f32() }
-            ui.kit.progress_bar(mut v, "bar", progress, 0.0, .Dark)
-        }
-        v.col("card", ui.Box { style: card, gap: 2.0 }) { mut v =>
-            for i in 0..HABIT_COUNT {
-                if i > 0 { ui.kit.divider_h(mut v, "d${i}", .Dark) }
-                let mark: ui.kit.CheckState = if is_done(s, i) { .Checked } else { .Unchecked }
-                ui.kit.checkbox(mut v, "h${i}", habit_name(i), mark, .Toggle(i), .Dark)
+            ui.kit.segments(mut v, "panes", ["Today", "Week", "Month"], pane_index(s.pane), 280.0, .Dark, show_pane)
+            v.scroll("body", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+                match s.pane {
+                    .Today => draw_today(s, mut v, card, muted)
+                    .Week => draw_week(s, mut v, muted, name, day_label)
+                    .Month => draw_month(s, mut v, muted, name, card)
+                }
             }
         }
-        v.text("hint", "Click a habit to mark it done. Checks stay for today.", muted)
     }
 }
 
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match msg {
-        .Toggle(i) => toggle(mut s, i),
+    match move msg {
+        .Toggle(i) => toggle(mut s, i)
+        .Show(i) => set_pane(mut s, pane_from_index(i))
+        .OpenSettings => open_settings(mut s)
+        .CloseSettings => close_settings(mut s)
+        .Fewer => set_habit_count(mut s, habit_count(s) - 1)
+        .More => set_habit_count(mut s, habit_count(s) + 1)
+        .Rename { i, name } => rename_habit(mut s, i, move name)
     }
     move cmds
 }
@@ -51,7 +259,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let path = state_path()
         let state = load_today(path)
-        ui.run("Focus", 420.0, 480.0, state, draw, |mut s, move msg, move cmds| {
+        ui.run("Focus", 640.0, 720.0, state, draw, |mut s, move msg, move cmds| {
             let next = on(mut s, move msg, move cmds)
             save(s) catch {
                 std.sys.IoError { .. } => std.sys.Stdio.eprintln("focus: could not save today's habits"),
