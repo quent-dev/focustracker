@@ -1,0 +1,132 @@
+namespace focus
+
+test "fresh day starts unchecked" {
+    let s = fresh("2026-12-28", "/today.json")
+    assert s.day == "2026-12-28"
+    assert s.done.len() == HABIT_COUNT
+    assert done_count(s) == 0
+    assert habit_name(0) == "Drink water"
+}
+
+test "toggle marks one habit done and undoes it" {
+    let s = fresh("2026-12-28", "/today.json")
+    toggle(mut s, 2)
+    assert is_done(s, 2)
+    assert done_count(s) == 1
+    toggle(mut s, 2)
+    assert !is_done(s, 2)
+    assert done_count(s) == 0
+}
+
+test "toggle ignores an out of range index" {
+    let s = fresh("2026-12-28", "/today.json")
+    toggle(mut s, 99)
+    assert done_count(s) == 0
+}
+
+test "same day reload keeps checks" {
+    provide { std.sys.MemFs } {
+        let s = fresh("2026-12-28", "/today.json")
+        toggle(mut s, 0)
+        toggle(mut s, 4)
+        save(s)?
+        let loaded = load("/today.json", "2026-12-28")
+        assert loaded.day == "2026-12-28"
+        assert is_done(loaded, 0)
+        assert is_done(loaded, 4)
+        assert !is_done(loaded, 1)
+        assert done_count(loaded) == 2
+    }
+}
+
+test "a new day clears yesterday's checks" {
+    provide { std.sys.MemFs } {
+        let s = fresh("2026-12-27", "/today.json")
+        toggle(mut s, 1)
+        save(s)?
+        let loaded = load("/today.json", "2026-12-28")
+        assert loaded.day == "2026-12-28"
+        assert done_count(loaded) == 0
+    }
+}
+
+test "missing or broken files start a fresh day" {
+    provide { std.sys.MemFs } {
+        let missing = load("/nope.json", "2026-12-28")
+        assert done_count(missing) == 0
+        std.sys.write_text("/bad.json", "{not json")?
+        let broken = load("/bad.json", "2026-12-28")
+        assert broken.day == "2026-12-28"
+        assert done_count(broken) == 0
+    }
+}
+
+test "today_key uses the local calendar date" {
+    provide { std.sys.Clock.Fixed } {
+        let day = today_key()
+        assert day.len() == 10
+        assert day.contains("-")
+    }
+}
+
+test "posix state paths join with slash" {
+    assert posix_state_path("/xdg", "/home/me") == "/xdg/focus-tracker/today.json"
+    assert posix_state_path("", "/home/me") == "/home/me/.local/share/focus-tracker/today.json"
+    assert posix_state_path("", "") == "focus-tracker-today.json"
+}
+
+test "windows state paths join with backslash" {
+    let local = windows_state_path("C:\\Users\\me\\AppData\\Local", "")
+    assert local == "C:\\Users\\me\\AppData\\Local\\focus-tracker\\today.json"
+    let fallback = windows_state_path("", "C:\\Users\\me")
+    assert fallback == "C:\\Users\\me\\AppData\\Local\\focus-tracker\\today.json"
+    assert windows_state_path("", "") == "focus-tracker-today.json"
+}
+
+test "windows parent dirs skip the drive root" {
+    let path = "C:\\Users\\me\\AppData\\Local\\focus-tracker\\today.json"
+    let parent = std.path.parent_in(.Windows, path) ?? ""
+    assert parent == "C:\\Users\\me\\AppData\\Local\\focus-tracker"
+    assert std.path.is_root_in(.Windows, "C:\\")
+    assert std.path.join_in(.Windows, "C:\\Users\\me\\AppData\\Local", "focus-tracker") == "C:\\Users\\me\\AppData\\Local\\focus-tracker"
+    let dirs = dirs_to_ensure(.Windows, path)
+    assert dirs.len() == 5
+    assert dirs[0] == "C:\\Users"
+    assert dirs[1] == "C:\\Users\\me"
+    assert dirs[2] == "C:\\Users\\me\\AppData"
+    assert dirs[3] == "C:\\Users\\me\\AppData\\Local"
+    assert dirs[4] == "C:\\Users\\me\\AppData\\Local\\focus-tracker"
+}
+
+test "posix parent dirs skip the filesystem root" {
+    let dirs = dirs_to_ensure(.Posix, "/home/me/.local/share/focus-tracker/today.json")
+    assert dirs.len() == 5
+    assert dirs[0] == "/home"
+    assert dirs[4] == "/home/me/.local/share/focus-tracker"
+    assert std.path.is_root_in(.Posix, "/")
+    let root_file = dirs_to_ensure(.Posix, "/today.json")
+    assert root_file.len() == 0
+}
+
+@target(os: "linux")
+test "linux state_path uses override then XDG then HOME" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        assert state_path() == "/home/me/.local/share/focus-tracker/today.json"
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/xdg")
+        assert state_path() == "/xdg/focus-tracker/today.json"
+        std.sys.Env.Test.set("FOCUS_TRACKER_STATE", "/tmp/custom-today.json")
+        assert state_path() == "/tmp/custom-today.json"
+    }
+}
+
+test "save creates missing parent directories" {
+    provide { std.sys.MemFs } {
+        let s = fresh("2026-12-28", "nested-focus/today.json")
+        toggle(mut s, 0)
+        save(s)?
+        let loaded = load("nested-focus/today.json", "2026-12-28")
+        assert is_done(loaded, 0)
+        assert done_count(loaded) == 1
+    }
+}

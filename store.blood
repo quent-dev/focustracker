@@ -1,0 +1,179 @@
+/// Daily habit list, toggle, and same-day persistence.
+namespace focus
+
+pub const HABIT_COUNT: u64 = 5
+
+pub const HABITS: [str; 5] = [
+    "Drink water",
+    "Move for 20 minutes",
+    "One focus block",
+    "Read 10 pages",
+    "Plan tomorrow",
+]
+
+@derive(std.Json)
+pub struct Saved {
+    pub day: str
+    pub done: Vec<bool>
+}
+
+pub struct State {
+    pub day: str
+    pub done: Vec<bool>
+    pub path: str
+}
+
+pub fn blank_done() -> Vec<bool> {
+    Vec.filled(HABIT_COUNT, false)
+}
+
+pub fn fresh(day: str, path: str) -> State {
+    State { day: day.clone(), done: blank_done(), path: path.clone() }
+}
+
+pub fn habit_name(i: u64) -> str {
+    if i < HABIT_COUNT { HABITS[i] } else { "" }
+}
+
+pub fn done_count(s: State) -> u64 {
+    let n = 0
+    for ok in s.done {
+        if ok { n += 1 }
+    }
+    n
+}
+
+pub fn is_done(s: State, i: u64) -> bool {
+    s.done.get_cloned(i) ?? false
+}
+
+pub fn toggle(mut s: State, i: u64) {
+    if i >= s.done.len() { return }
+    s.done[i] = !s.done[i]
+}
+
+pub fn today_key() -> str needs { std.sys.Clock } {
+    let ts = std.sys.Clock.wall()
+    let dt = try { std.time.local(ts)? } catch {
+        std.sys.IoError { .. } => std.time.utc(ts),
+    }
+    std.time.format_date(dt.date)
+}
+
+priv fn nonempty_env(name: str) -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(value) {
+        if !value.is_empty() { return .Some(value.clone()) }
+    }
+    .None
+}
+
+pub fn state_file_under(flavor: std.path.PathFlavor, data_dir: str) -> str {
+    let dir = std.path.join_in(flavor, data_dir, "focus-tracker")
+    std.path.join_in(flavor, dir, "today.json")
+}
+
+pub fn windows_state_path(local_app_data: str, user_profile: str) -> str {
+    if !local_app_data.is_empty() {
+        return state_file_under(.Windows, local_app_data)
+    }
+    if !user_profile.is_empty() {
+        let appdata = std.path.join_in(.Windows, user_profile, "AppData")
+        let local = std.path.join_in(.Windows, appdata, "Local")
+        return state_file_under(.Windows, local)
+    }
+    "focus-tracker-today.json"
+}
+
+pub fn posix_state_path(xdg_data_home: str, home: str) -> str {
+    if !xdg_data_home.is_empty() {
+        return state_file_under(.Posix, xdg_data_home)
+    }
+    if !home.is_empty() {
+        let data = std.path.join_in(.Posix, home, ".local/share")
+        return state_file_under(.Posix, data)
+    }
+    "focus-tracker-today.json"
+}
+
+pub fn state_path() -> str needs { std.sys.Env } {
+    if nonempty_env("FOCUS_TRACKER_STATE") is .Some(override_path) {
+        return override_path
+    }
+    if std.path.host_flavor() is .Windows {
+        let local = nonempty_env("LOCALAPPDATA") ?? ""
+        let profile = nonempty_env("USERPROFILE") ?? ""
+        return windows_state_path(local, profile)
+    }
+    let xdg = nonempty_env("XDG_DATA_HOME") ?? ""
+    let home = nonempty_env("HOME") ?? ""
+    posix_state_path(xdg, home)
+}
+
+pub fn dirs_to_ensure(flavor: std.path.PathFlavor, path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parent = std.path.parent_in(flavor, path) ?? return out
+    let cur = parent
+    while !cur.is_empty() {
+        if cur == "." { break }
+        if std.path.is_root_in(flavor, cur) { break }
+        out.push(cur.clone())
+        let next = std.path.parent_in(flavor, cur) ?? break
+        if next == cur { break }
+        cur = next
+    }
+    let n = out.len()
+    if n > 1 {
+        let i = 0
+        while i < n / 2 {
+            let j = n - 1 - i
+            let tmp = out[i].clone()
+            out[i] = out[j].clone()
+            out[j] = tmp
+            i += 1
+        }
+    }
+    out
+}
+
+priv fn ensure_parent(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let flavor = std.path.host_flavor()
+    for dir in dirs_to_ensure(flavor, path) {
+        let listed = try std.sys.Fs.lstat(dir)
+        if listed is .Err {
+            std.sys.Fs.create_dir(dir)?
+        }
+    }
+}
+
+priv fn normalize_done(move done: Vec<bool>) -> Vec<bool> {
+    let out = blank_done()
+    let n = std.num.min(done.len(), HABIT_COUNT)
+    for i in 0..n {
+        out[i] = done[i]
+    }
+    out
+}
+
+pub fn load(path: str, today: str) -> State needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return fresh(today, path),
+        std.Malformed { .. } => return fresh(today, path),
+    }
+    let saved = std.json.decode<Saved>(text) catch {
+        std.json.Bad { .. } => return fresh(today, path),
+    }
+    if saved.day != today {
+        return fresh(today, path)
+    }
+    State { day: today.clone(), done: normalize_done(move saved.done), path: path.clone() }
+}
+
+pub fn save(s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent(s.path)?
+    let saved = Saved { day: s.day.clone(), done: s.done.clone() }
+    std.sys.write_text(s.path, std.json.encode(saved))?
+}
+
+pub fn load_today(path: str) -> State needs { std.sys.Fs, std.sys.Clock } {
+    load(path, today_key())
+}

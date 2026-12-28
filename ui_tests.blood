@@ -1,0 +1,33 @@
+namespace focus
+
+priv fn click_habit(mut s: State, i: u64) {
+    let w = ui.Scene.open<Msg>(64, 420.0, 480.0)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let _ = w.step_with(s, mut sh, text, draw)
+    let id = ui.key("root").child("card").child("h${i}").child("action")
+    w.input_with(mut s, .Activate { id }, draw, on)
+}
+
+test "drawing the checklist builds habit rows" {
+    let s = fresh("2026-12-28", "/today.json")
+    let w = ui.Scene.open<Msg>(64, 420.0, 480.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let first = ui.key("root").child("card").child("h0").child("action")
+    assert w.a11y.node(first) is .Some
+}
+
+test "one click marks a habit done" {
+    let s = fresh("2026-12-28", "/today.json")
+    click_habit(mut s, 1)
+    assert is_done(s, 1)
+    assert done_count(s) == 1
+}
+
+test "clicking a checked habit clears it" {
+    let s = fresh("2026-12-28", "/today.json")
+    toggle(mut s, 3)
+    click_habit(mut s, 3)
+    assert !is_done(s, 3)
+}
