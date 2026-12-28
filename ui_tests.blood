@@ -104,6 +104,33 @@ test "clicking Savings opens the savings pane" {
     assert s.pane is .Savings
 }
 
+test "timer view draws the countdown" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_pane(mut s, .Timer)
+    let w = scene()
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let clock = ui.key("root").child("body").child("timer").child("clock").child("dial").child("face").child("tclock")
+    assert w.a11y.node(clock) is .Some
+}
+
+test "clicking Timer opens the timer pane" {
+    let s = fresh("2026-12-28", "/today.json")
+    click_id(mut s, ui.key("root").child("panes").child("items").child("Timer"))
+    assert s.pane is .Timer
+}
+
+test "starting the timer from the pane needs a task" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_pane(mut s, .Timer)
+    click_id(mut s, ui.key("root").child("body").child("timer").child("clock").child("tact").child("tstart"))
+    assert s.pomo_status is .Idle
+    set_pomo_task_draft(mut s, "Write the outline")
+    click_id(mut s, ui.key("root").child("body").child("timer").child("clock").child("tact").child("tstart"))
+    assert s.pomo_status is .Running
+    assert s.pomo_task == "Write the outline"
+}
+
 test "adding a saving from the pane records the step" {
     let s = fresh("2026-12-28", "/today.json")
     set_pane(mut s, .Savings)

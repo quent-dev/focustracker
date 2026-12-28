@@ -6,6 +6,8 @@ The window shows today's habit list. One click marks a habit done. Checks stay i
 
 Savings holds the Sarelly Cash Savings project. Set a dollar goal and how many months it covers; the app turns that into daily, weekly, and monthly targets. After the goal is set, the form collapses until you click Revise goal. Each day you can add how much you saved and what you did. The pane shows daily, weekly, monthly, and total progress as an amount against the target and as a percentage.
 
+Timer is a Pomodoro countdown. Choose 15, 25, 45, or 60 minutes, or type another length from 1 to 180. Name what you want to spend the time on, then start. Pause, resume, or reset while it runs. Finished blocks stay in today's list with the task and length.
+
 ## Windows local testing
 
 Windows 10/11 x86-64 UI is experimental. Native windows use Win32, Direct3D 12, and DirectWrite.
@@ -36,11 +38,11 @@ blood build focus.main -o focus.exe
 .\focus.exe
 ```
 
-The window title is **Focus**. Click a habit to mark it done or clear it. Use **Settings** to change the task count (1 to 12) and names. Use **Today**, **Week**, **Month**, and **Savings** to switch views.
+The window title is **Focus**. Click a habit to mark it done or clear it. Use **Settings** to change the task count (1 to 12) and names. Use **Today**, **Week**, **Month**, **Savings**, and **Timer** to switch views.
 
 ### Saved state on Windows
 
-Checks, task names, history, and Sarelly Cash Savings are stored in:
+Checks, task names, history, Sarelly Cash Savings, and finished Pomodoro blocks are stored in:
 
 `%LOCALAPPDATA%\focus-tracker\today.json`
 
@@ -71,7 +73,7 @@ On some Linux VMs the default `clang` is older than 19, and `wgpu-clang` looks f
 
 ### Saved state on Linux
 
-Checks, task names, history, and Sarelly Cash Savings are stored in:
+Checks, task names, history, Sarelly Cash Savings, and finished Pomodoro blocks are stored in:
 
 `$XDG_DATA_HOME/focus-tracker/today.json`
 

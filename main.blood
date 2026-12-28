@@ -18,6 +18,13 @@ pub enum Msg {
     ReviseGoal
     CancelGoal
     AddSaving
+    PomoMinutes(str)
+    PomoTask(str)
+    PickPomo(u64)
+    StartPomo
+    PausePomo
+    ResetPomo
+    Tick
 }
 
 priv fn pane_from_index(i: u64) -> Pane {
@@ -25,6 +32,7 @@ priv fn pane_from_index(i: u64) -> Pane {
         1 => .Week
         2 => .Month
         3 => .Savings
+        4 => .Timer
         _ => .Today
     }
 }
@@ -35,6 +43,7 @@ priv fn pane_index(p: Pane) -> u64 {
         .Week => 1
         .Month => 2
         .Savings => 3
+        .Timer => 4
     }
 }
 
@@ -289,6 +298,143 @@ priv fn draw_savings(s: State, mut v: ui.View<Msg>, card: ui.StyleId, muted: ui.
     }
 }
 
+priv fn pomo_status_text(s: State) -> str {
+    match s.pomo_status {
+        .Idle => "Ready"
+        .Running => "Focusing"
+        .Paused => "Paused"
+        .Done => "Time is up"
+    }
+}
+
+priv fn draw_pomo_session(mut v: ui.View<Msg>, key: str, session: FocusSession, muted: ui.StyleId, name: ui.StyleId) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        v.row("${key}h", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("${key}t", session.task, name)
+            v.space()
+            v.text("${key}m", "${session.minutes} min", muted)
+        }
+    }
+}
+
+priv fn pomo_status_tone(s: State) -> ui.kit.BadgeTone {
+    match s.pomo_status {
+        .Idle => .Neutral
+        .Running => .Ok
+        .Paused => .Warn
+        .Done => .Accent
+    }
+}
+
+priv fn draw_pomo_ring(mut v: ui.View<Msg>, left: f32) {
+    let track = ui.Color.srgb(48, 54, 61, 1.0)
+    let fill = if left <= 0.0 { ui.Color.srgb(63, 185, 80, 0.35) } else { done_fill() }
+    v.canvas_static("tring", ui.Size { w: 248.0, h: 248.0 }) { mut c =>
+        let center = ui.canvas.Pt { x: 124.0, y: 124.0 }
+        let a0 = 0.0 - std.f32.HALF_PI
+        let a1 = a0 + std.f32.TAU
+        c.ring(center, 108.0, a0, a1, 1.0, ui.canvas.StrokeStyle { width: 10.0, ink: track })
+        if left > 0.0 {
+            c.ring(center, 108.0, a0, a1, left, ui.canvas.StrokeStyle { width: 10.0, ink: fill })
+        }
+    }
+}
+
+priv fn draw_timer(s: State, mut v: ui.View<Msg>, card: ui.StyleId, muted: ui.StyleId, name: ui.StyleId) {
+    let t = ui.Theme.dark()
+    let clock_text = format_pomo_clock(s.pomo_remaining_secs)
+    let today_sessions = pomo_sessions_today(s)
+    let today_minutes = pomo_minutes_today(s)
+    let editing = s.pomo_status is .Idle || s.pomo_status is .Done
+    let left = pomo_remaining_ratio(s)
+    let kicker = v.style(ui.Style {
+        color: .Some(t.muted)
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+        text_align: .Some(.Center)
+    })
+    let clock = v.style(ui.Style {
+        color: .Some(t.text)
+        font: ui.Font.aligned(52.0, ui.FACE_TABULAR_MONO, .Center)
+        text_align: .Some(.Center)
+    })
+    let center_name = v.style(ui.Style {
+        color: .Some(t.text)
+        font: ui.Font.aligned(16.0, ui.FACE_MEDIUM, .Center)
+        text_align: .Some(.Center)
+    })
+    let center_muted = v.style(ui.Style {
+        color: .Some(t.muted)
+        font: ui.Font.aligned(13.0, 0, .Center)
+        text_align: .Some(.Center)
+    })
+    v.col("timer", ui.Box { gap: 20.0, align: .Center }) { mut v =>
+        v.col("clock", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
+            v.text_box("tname", "Pomodoro", ui.Sizing.fill(), ui.Sizing.hug(), kicker)
+            v.stack("dial", ui.Box { w: .Fixed(248.0), h: .Fixed(248.0), align: .Center, justify: .Center }) { mut v =>
+                draw_pomo_ring(mut v, left)
+                v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+                    ui.kit.badge(mut v, "tstat", pomo_status_text(s), pomo_status_tone(s), .Dark)
+                    v.text_box("tclock", clock_text, ui.Sizing.fill(), ui.Sizing.hug(), clock)
+                }
+            }
+            if !s.pomo_task.is_empty() && !editing {
+                v.text_box("tfor", s.pomo_task, ui.Sizing.fill(), ui.Sizing.hug(), center_name)
+            }
+            v.row("tact", ui.Box { w: .Hug, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                if s.pomo_status is .Running {
+                    ui.kit.button(mut v, "tpause", "Pause", ui.kit.ButtonStyle { kind: .Secondary, size: .Md }, .Dark, .PausePomo)
+                } else {
+                    let start_label = if s.pomo_status is .Paused { "Resume" } else { "Start" }
+                    ui.kit.button(mut v, "tstart", start_label, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, .StartPomo)
+                }
+                ui.kit.button(mut v, "treset", "Reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .ResetPomo)
+            }
+            if !s.pomo_error.is_empty() {
+                v.text_box("terr", s.pomo_error, ui.Sizing.fill(), ui.Sizing.hug(), center_muted)
+            }
+        }
+        v.row("taside", ui.Box { w: .Fill, gap: 12.0, align: .Start }) { mut v =>
+            v.col("tset", ui.Box { w: .Fill, style: card, gap: 10.0 }) { mut v =>
+                if editing {
+                    v.text("tlen", "How long", muted)
+                    v.row("tpresets", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        ui.kit.button(mut v, "t15", "15", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickPomo(15))
+                        ui.kit.button(mut v, "t25", "25", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickPomo(25))
+                        ui.kit.button(mut v, "t45", "45", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickPomo(45))
+                        ui.kit.button(mut v, "t60", "60", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .PickPomo(60))
+                    }
+                    v.field("tmins", "Minutes", s.pomo_minutes_draft, ui.FieldSpec {}, { move text => Msg.PomoMinutes(move text) })
+                    v.field("ttask", "What are you focusing on?", s.pomo_task_draft, ui.FieldSpec {}, { move text => Msg.PomoTask(move text) })
+                } else {
+                    v.text("tlen", "This block", muted)
+                    v.text("tblock", "${s.pomo_minutes} minutes", name)
+                    if !s.pomo_task.is_empty() {
+                        v.text("tgoal", s.pomo_task, name)
+                    }
+                }
+            }
+            v.col("tlog", ui.Box { w: .Fill, style: card, gap: 10.0 }) { mut v =>
+                v.text("tlab", "Today", muted)
+                if today_sessions.is_empty() {
+                    v.text("tempty", "No focus blocks finished yet.", muted)
+                } else {
+                    v.text("ttot", "$today_minutes minutes across ${today_sessions.len()} blocks.", name)
+                    let n = today_sessions.len()
+                    for k in 0..n {
+                        let i = n - 1 - k
+                        if k > 0 { ui.kit.divider_h(mut v, "td${k}", .Dark) }
+                        let session = today_sessions[i].clone()
+                        draw_pomo_session(mut v, "ts${i}", session, muted, name)
+                    }
+                }
+            }
+        }
+        if editing {
+            v.text_box("thint", "Pick a length, name the task, then start the countdown.", ui.Sizing.fill(), ui.Sizing.hug(), center_muted)
+        }
+    }
+}
+
 priv fn draw_settings(s: State, mut v: ui.View<Msg>, card: ui.StyleId, muted: ui.StyleId, title: ui.StyleId) {
     let n = habit_count(s)
     v.row("shead", ui.Box { align: .Center }) { mut v =>
@@ -347,13 +493,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .OpenSettings)
             }
             v.text("day", s.day, muted)
-            ui.kit.segments(mut v, "panes", ["Today", "Week", "Month", "Savings"], pane_index(s.pane), 400.0, .Dark, show_pane)
+            ui.kit.segments(mut v, "panes", ["Today", "Week", "Month", "Savings", "Timer"], pane_index(s.pane), 500.0, .Dark, show_pane)
             v.scroll("body", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
                 match s.pane {
                     .Today => draw_today(s, mut v, card, muted)
                     .Week => draw_week(s, mut v, muted, name, day_label)
                     .Month => draw_month(s, mut v, muted, name, card)
                     .Savings => draw_savings(s, mut v, card, muted, name, title)
+                    .Timer => draw_timer(s, mut v, card, muted, name)
                 }
             }
         }
@@ -361,6 +508,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 }
 
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let out = cmds
+    let keep_ticking = false
     match move msg {
         .Toggle(i) => toggle(mut s, i)
         .Show(i) => set_pane(mut s, pane_from_index(i))
@@ -377,8 +526,21 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .ReviseGoal => revise_savings_goal(mut s)
         .CancelGoal => cancel_savings_goal(mut s)
         .AddSaving => add_saving_step(mut s)
+        .PomoMinutes(text) => set_pomo_minutes_draft(mut s, move text)
+        .PomoTask(text) => set_pomo_task_draft(mut s, move text)
+        .PickPomo(minutes) => pick_pomo_minutes(mut s, minutes)
+        .StartPomo => {
+            start_pomo(mut s)
+            keep_ticking = pomo_running(s)
+        }
+        .PausePomo => pause_pomo(mut s)
+        .ResetPomo => reset_pomo(mut s)
+        .Tick => keep_ticking = pomo_running(s)
     }
-    move cmds
+    if keep_ticking {
+        out.after(std.time.millis(POMO_TICK_MS), .Tick)
+    }
+    move out
 }
 
 pub fn main() -> u8 {
@@ -389,7 +551,9 @@ pub fn main() -> u8 {
             std.sys.IoError { .. } => std.sys.Stdio.eprintln("focus: could not save"),
         }
         ui.run("Focus", 640.0, 720.0, state, draw, |mut s, move msg, move cmds| {
+            pomo_sync(mut s, std.sys.Clock.now())
             let next = on(mut s, move msg, move cmds)
+            pomo_sync(mut s, std.sys.Clock.now())
             save(s) catch {
                 std.sys.IoError { .. } => std.sys.Stdio.eprintln("focus: could not save"),
             }

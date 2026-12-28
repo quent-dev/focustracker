@@ -1,0 +1,103 @@
+namespace focus
+
+test "fresh timer starts at 25 minutes" {
+    let s = fresh("2026-12-28", "/today.json")
+    assert s.pomo_minutes == DEFAULT_POMO_MINUTES
+    assert s.pomo_remaining_secs == 25 * 60
+    assert format_pomo_clock(s.pomo_remaining_secs) == "25:00"
+    assert s.pomo_status is .Idle
+    assert pomo_remaining_ratio(s) == 1.0
+}
+
+test "start needs a task and a valid length" {
+    let s = fresh("2026-12-28", "/today.json")
+    start_pomo(mut s)
+    assert s.pomo_status is .Idle
+    assert s.pomo_error.contains("focusing")
+    set_pomo_task_draft(mut s, "Write the outline")
+    set_pomo_minutes_draft(mut s, "0")
+    start_pomo(mut s)
+    assert s.pomo_status is .Idle
+    assert s.pomo_error.contains("minutes")
+}
+
+test "countdown uses the clock and records a finished block" {
+    let s = fresh("2026-12-28", "/today.json")
+    pick_pomo_minutes(mut s, 15)
+    set_pomo_task_draft(mut s, "Read 10 pages")
+    start_pomo(mut s)
+    assert s.pomo_status is .Running
+    pomo_sync(mut s, 1_000_000_000)
+    assert s.pomo_remaining_secs == 15 * 60
+    pomo_sync(mut s, 1_000_000_000 + 5_000_000_000)
+    assert s.pomo_remaining_secs == 15 * 60 - 5
+    assert format_pomo_clock(s.pomo_remaining_secs) == "14:55"
+    pomo_sync(mut s, 1_000_000_000 + 15 * 60 * 1_000_000_000)
+    assert s.pomo_status is .Done
+    assert s.pomo_remaining_secs == 0
+    assert s.pomo_sessions.len() == 1
+    assert s.pomo_sessions[0].task == "Read 10 pages"
+    assert s.pomo_sessions[0].minutes == 15
+    assert pomo_minutes_today(s) == 15
+}
+
+test "pause holds the remaining time until resume" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_pomo_task_draft(mut s, "Plan tomorrow")
+    start_pomo(mut s)
+    pomo_sync(mut s, 10_000_000_000)
+    pomo_sync(mut s, 40_000_000_000)
+    assert s.pomo_remaining_secs == 25 * 60 - 30
+    pause_pomo(mut s)
+    pomo_sync(mut s, 80_000_000_000)
+    assert s.pomo_status is .Paused
+    assert s.pomo_remaining_secs == 25 * 60 - 30
+    start_pomo(mut s)
+    pomo_sync(mut s, 80_000_000_000)
+    pomo_sync(mut s, 90_000_000_000)
+    assert s.pomo_remaining_secs == 25 * 60 - 40
+}
+
+test "reset returns to the chosen length" {
+    let s = fresh("2026-12-28", "/today.json")
+    set_pomo_task_draft(mut s, "Inbox")
+    start_pomo(mut s)
+    pomo_sync(mut s, 1_000_000_000)
+    pomo_sync(mut s, 11_000_000_000)
+    reset_pomo(mut s)
+    assert s.pomo_status is .Idle
+    assert s.pomo_remaining_secs == 25 * 60
+    assert s.pomo_sessions.len() == 0
+}
+
+test "finished blocks persist across reload and a new day" {
+    provide { std.sys.MemFs } {
+        let s = fresh("2026-12-27", "/today.json")
+        pick_pomo_minutes(mut s, 45)
+        set_pomo_task_draft(mut s, "Deep work")
+        start_pomo(mut s)
+        pomo_sync(mut s, 1_000_000_000)
+        pomo_sync(mut s, 1_000_000_000 + 45 * 60 * 1_000_000_000)
+        save(s)?
+        let same = load("/today.json", "2026-12-27")
+        assert same.pomo_minutes == 45
+        assert same.pomo_task == "Deep work"
+        assert same.pomo_sessions.len() == 1
+        assert pomo_minutes_today(same) == 45
+        let next = load("/today.json", "2026-12-28")
+        assert next.pomo_sessions.len() == 1
+        assert pomo_minutes_today(next) == 0
+        assert next.pomo_status is .Idle
+        assert next.pomo_remaining_secs == 45 * 60
+    }
+}
+
+test "old files without timer fields still load" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/today.json", "{\"day\":\"2026-12-28\",\"done\":[true,false,false,false,true]}")?
+        let loaded = load("/today.json", "2026-12-28")
+        assert loaded.pomo_minutes == DEFAULT_POMO_MINUTES
+        assert loaded.pomo_sessions.len() == 0
+        assert loaded.pomo_minutes_draft == "25"
+    }
+}

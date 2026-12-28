@@ -15,7 +15,7 @@ pub const HABITS: [str; 5] = [
 ]
 
 @derive(Copy, Eq)
-pub enum Pane { Today, Week, Month, Savings }
+pub enum Pane { Today, Week, Month, Savings, Timer }
 
 @derive(std.Json)
 pub struct DayLog {
@@ -33,6 +33,12 @@ pub struct Saved {
     pub history: Vec<DayLog>
     @std.Json(default)
     pub projects: Vec<SavingsProject>
+    @std.Json(default)
+    pub pomo_minutes: u64
+    @std.Json(default)
+    pub pomo_task: str
+    @std.Json(default)
+    pub pomo_sessions: Vec<FocusSession>
 }
 
 pub struct State {
@@ -50,6 +56,15 @@ pub struct State {
     pub note_draft: str
     pub savings_error: str
     pub goal_open: bool
+    pub pomo_minutes: u64
+    pub pomo_task: str
+    pub pomo_sessions: Vec<FocusSession>
+    pub pomo_status: PomoStatus
+    pub pomo_remaining_secs: u64
+    pub pomo_ends_at_ns: u64
+    pub pomo_minutes_draft: str
+    pub pomo_task_draft: str
+    pub pomo_error: str
 }
 
 pub fn default_name(i: u64) -> str {
@@ -85,8 +100,18 @@ pub fn fresh(day: str, path: str) -> State {
         note_draft: ""
         savings_error: ""
         goal_open: true
+        pomo_minutes: DEFAULT_POMO_MINUTES
+        pomo_task: ""
+        pomo_sessions: []
+        pomo_status: .Idle
+        pomo_remaining_secs: DEFAULT_POMO_MINUTES * 60
+        pomo_ends_at_ns: 0
+        pomo_minutes_draft: ""
+        pomo_task_draft: ""
+        pomo_error: ""
     }
     sync_savings_drafts(mut state)
+    fill_pomo_drafts(mut state)
     state
 }
 
@@ -338,7 +363,8 @@ priv fn cap_history(move history: Vec<DayLog>) -> Vec<DayLog> {
     history.slice(history.len() - HISTORY_CAP, history.len())
 }
 
-priv fn loaded_state(day: str, move habits: Vec<str>, move done: Vec<bool>, move history: Vec<DayLog>, move projects: Vec<SavingsProject>, path: str) -> State {
+priv fn loaded_state(day: str, move habits: Vec<str>, move done: Vec<bool>, move history: Vec<DayLog>, move projects: Vec<SavingsProject>, pomo_minutes: u64, pomo_task: str, move pomo_sessions: Vec<FocusSession>, path: str) -> State {
+    let minutes = clamp_pomo_minutes(pomo_minutes)
     let state = State {
         day: day.clone()
         habits
@@ -354,8 +380,18 @@ priv fn loaded_state(day: str, move habits: Vec<str>, move done: Vec<bool>, move
         note_draft: ""
         savings_error: ""
         goal_open: true
+        pomo_minutes: minutes
+        pomo_task: pomo_task.trim()
+        pomo_sessions: normalize_sessions(move pomo_sessions)
+        pomo_status: .Idle
+        pomo_remaining_secs: minutes * 60
+        pomo_ends_at_ns: 0
+        pomo_minutes_draft: ""
+        pomo_task_draft: ""
+        pomo_error: ""
     }
     sync_savings_drafts(mut state)
+    fill_pomo_drafts(mut state)
     state
 }
 
@@ -390,9 +426,9 @@ pub fn load(path: str, today: str) -> State needs { std.sys.Fs } {
     if saved.day != today {
         let history = archive_day(move saved.history, saved.day.clone(), done)
         let n = habits.len()
-        return loaded_state(today, move habits, blank_done(n), history, move saved.projects, path)
+        return loaded_state(today, move habits, blank_done(n), history, move saved.projects, saved.pomo_minutes, saved.pomo_task.clone(), move saved.pomo_sessions, path)
     }
-    loaded_state(today, move habits, done, cap_history(move saved.history), move saved.projects, path)
+    loaded_state(today, move habits, done, cap_history(move saved.history), move saved.projects, saved.pomo_minutes, saved.pomo_task.clone(), move saved.pomo_sessions, path)
 }
 
 pub fn save(s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -403,6 +439,9 @@ pub fn save(s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
         habits: normalize_habits(s.habits.clone())
         history: s.history.clone()
         projects: ensure_savings(s.projects.clone(), s.day)
+        pomo_minutes: clamp_pomo_minutes(s.pomo_minutes)
+        pomo_task: s.pomo_task.clone()
+        pomo_sessions: normalize_sessions(s.pomo_sessions.clone())
     }
     std.sys.write_text(s.path, std.json.encode(saved))?
 }
