@@ -92,6 +92,38 @@ test "finished blocks persist across reload and a new day" {
     }
 }
 
+test "rolling to a new day hides yesterday's focus blocks from today" {
+    let s = fresh("2026-12-28", "/today.json")
+    pick_pomo_minutes(mut s, 45)
+    set_pomo_task_draft(mut s, "Cash forecast review")
+    start_pomo(mut s)
+    pomo_sync(mut s, 1_000_000_000)
+    pomo_sync(mut s, 1_000_000_000 + 45 * 60 * 1_000_000_000)
+    assert pomo_minutes_today(s) == 45
+    roll_to_day(mut s, "2026-12-29")
+    assert s.day == "2026-12-29"
+    assert s.pomo_sessions.len() == 1
+    assert s.pomo_sessions[0].day == "2026-12-28"
+    assert s.pomo_sessions[0].task == "Cash forecast review"
+    assert pomo_sessions_today(s).len() == 0
+    assert pomo_minutes_today(s) == 0
+}
+
+test "earlier blocks this week stay listed after the day rolls" {
+    let s = fresh("2026-12-28", "/today.json")
+    pick_pomo_minutes(mut s, 45)
+    set_pomo_task_draft(mut s, "Cash forecast review")
+    start_pomo(mut s)
+    pomo_sync(mut s, 1_000_000_000)
+    pomo_sync(mut s, 1_000_000_000 + 45 * 60 * 1_000_000_000)
+    roll_to_day(mut s, "2026-12-29")
+    let week = pomo_sessions_earlier_week(s)
+    assert week.len() == 1
+    assert week[0].task == "Cash forecast review"
+    assert week[0].day == "2026-12-28"
+    assert week[0].minutes == 45
+}
+
 test "old files without timer fields still load" {
     provide { std.sys.MemFs } {
         std.sys.write_text("/today.json", "{\"day\":\"2026-12-28\",\"done\":[true,false,false,false,true]}")?

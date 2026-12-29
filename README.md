@@ -6,7 +6,7 @@ The window shows today's habit list. One click marks a habit done. Checks stay i
 
 Savings holds the Sarelly Cash Savings project. Set a dollar goal and how many months it covers; the app turns that into daily, weekly, and monthly targets. After the goal is set, the form collapses until you click Revise goal. Each day you can add how much you saved and what you did. The pane shows daily, weekly, monthly, and total progress as an amount against the target and as a percentage.
 
-Timer is a Pomodoro countdown. Choose 15, 25, 45, or 60 minutes, or type another length from 1 to 180. Name what you want to spend the time on, then start. Pause, resume, or reset while it runs. Finished blocks stay in today's list with the task and length.
+Timer is a Pomodoro countdown. Choose 15, 25, 45, or 60 minutes, or type another length from 1 to 180. Name what you want to spend the time on, then start. Pause, resume, or reset while it runs. Each finished block keeps the local day it ended on. Today's list shows only today's blocks, and earlier blocks from this week sit below it. If Focus stays open past midnight, the day rolls forward on the next check.
 
 ## Windows local testing
 
@@ -46,7 +46,7 @@ Checks, task names, history, Sarelly Cash Savings, and finished Pomodoro blocks 
 
 `%LOCALAPPDATA%\focus-tracker\today.json`
 
-If `LOCALAPPDATA` is unset, the app uses `%USERPROFILE%\AppData\Local\focus-tracker\today.json`. Set `FOCUS_TRACKER_STATE` to use a different file. The file records the local calendar day. Opening the app on a later day starts that day's list unchecked and keeps earlier days for the Week and Month views. Savings steps and the goal stay with the project.
+If `LOCALAPPDATA` is unset, the app uses `%USERPROFILE%\AppData\Local\focus-tracker\today.json`. Set `FOCUS_TRACKER_STATE` to use a different file. The file records the local calendar day. Opening the app on a later day, or leaving it open past midnight, starts that day's list unchecked and keeps earlier days for the Week and Month views. Savings steps and the goal stay with the project. Finished focus blocks keep the local day they ended on.
 
 ## Linux
 

@@ -40,6 +40,20 @@ test "same day reload keeps checks" {
     }
 }
 
+test "rolling the open day archives checks and keeps later history" {
+    let s = fresh("2026-12-28", "/today.json")
+    toggle(mut s, 1)
+    s.pomo_sessions.push(FocusSession { day: "2026-12-28", minutes: 45, task: "Cash forecast review" })
+    roll_to_day(mut s, "2026-12-29")
+    assert s.day == "2026-12-29"
+    assert done_count(s) == 0
+    assert was_done_on(s, "2026-12-28", 1)
+    assert s.pomo_sessions.len() == 1
+    assert s.pomo_sessions[0].task == "Cash forecast review"
+    roll_to_day(mut s, "2026-12-29")
+    assert s.history.len() == 1
+}
+
 test "a new day clears yesterday's checks" {
     provide { std.sys.MemFs } {
         let s = fresh("2026-12-27", "/today.json")

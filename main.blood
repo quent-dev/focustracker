@@ -307,9 +307,12 @@ priv fn pomo_status_text(s: State) -> str {
     }
 }
 
-priv fn draw_pomo_session(mut v: ui.View<Msg>, key: str, session: FocusSession, muted: ui.StyleId, name: ui.StyleId) {
+priv fn draw_pomo_session(mut v: ui.View<Msg>, key: str, session: FocusSession, muted: ui.StyleId, name: ui.StyleId, show_day: bool) {
     v.col(key, ui.Box { gap: 2.0 }) { mut v =>
         v.row("${key}h", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if show_day {
+                v.text("${key}d", session.day, muted)
+            }
             v.text("${key}t", session.task, name)
             v.space()
             v.text("${key}m", "${session.minutes} min", muted)
@@ -345,6 +348,7 @@ priv fn draw_timer(s: State, mut v: ui.View<Msg>, card: ui.StyleId, muted: ui.St
     let clock_text = format_pomo_clock(s.pomo_remaining_secs)
     let today_sessions = pomo_sessions_today(s)
     let today_minutes = pomo_minutes_today(s)
+    let week_sessions = pomo_sessions_earlier_week(s)
     let editing = s.pomo_status is .Idle || s.pomo_status is .Done
     let left = pomo_remaining_ratio(s)
     let kicker = v.style(ui.Style {
@@ -424,8 +428,22 @@ priv fn draw_timer(s: State, mut v: ui.View<Msg>, card: ui.StyleId, muted: ui.St
                         let i = n - 1 - k
                         if k > 0 { ui.kit.divider_h(mut v, "td${k}", .Dark) }
                         let session = today_sessions[i].clone()
-                        draw_pomo_session(mut v, "ts${i}", session, muted, name)
+                        draw_pomo_session(mut v, "ts${i}", session, muted, name, false)
                     }
+                }
+            }
+        }
+        v.col("tweek", ui.Box { w: .Fill, style: card, gap: 10.0 }) { mut v =>
+            v.text("twlab", "This week", muted)
+            if week_sessions.is_empty() {
+                v.text("twempty", "No earlier blocks this week.", muted)
+            } else {
+                let n = week_sessions.len()
+                for k in 0..n {
+                    let i = n - 1 - k
+                    if k > 0 { ui.kit.divider_h(mut v, "twd${k}", .Dark) }
+                    let session = week_sessions[i].clone()
+                    draw_pomo_session(mut v, "tw${i}", session, muted, name, true)
                 }
             }
         }
@@ -551,9 +569,13 @@ pub fn main() -> u8 {
             std.sys.IoError { .. } => std.sys.Stdio.eprintln("focus: could not save"),
         }
         ui.run("Focus", 640.0, 720.0, state, draw, |mut s, move msg, move cmds| {
+            roll_to_day(mut s, today_key())
             pomo_sync(mut s, std.sys.Clock.now())
             let next = on(mut s, move msg, move cmds)
             pomo_sync(mut s, std.sys.Clock.now())
+            if !pomo_running(s) {
+                next.after(std.time.millis(DAY_CHECK_MS), .Tick)
+            }
             save(s) catch {
                 std.sys.IoError { .. } => std.sys.Stdio.eprintln("focus: could not save"),
             }

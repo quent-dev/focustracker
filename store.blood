@@ -449,3 +449,13 @@ pub fn save(s: State) needs { std.sys.Fs } fails { std.sys.IoError } {
 pub fn load_today(path: str) -> State needs { std.sys.Fs, std.sys.Clock } {
     load(path, today_key())
 }
+
+pub const DAY_CHECK_MS: i64 = 30_000
+
+pub fn roll_to_day(mut s: State, today: str) {
+    if today.is_empty() || today <= s.day { return }
+    if parse_day(today) is .None { return }
+    s.history = archive_day(s.history.clone(), s.day, s.done)
+    s.done = blank_done(s.habits.len())
+    s.day = today.clone()
+}

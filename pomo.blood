@@ -103,6 +103,24 @@ pub fn pomo_minutes_today(s: State) -> u64 {
     total
 }
 
+priv fn day_in_week(day: str, days: Vec<str>) -> bool {
+    for d in days {
+        if d == day { return true }
+    }
+    false
+}
+
+pub fn pomo_sessions_earlier_week(s: State) -> Vec<FocusSession> {
+    let days = week_days(s.day)
+    let out: Vec<FocusSession> = []
+    for session in s.pomo_sessions {
+        if session.day != s.day && day_in_week(session.day, days) {
+            out.push(session.clone())
+        }
+    }
+    out
+}
+
 priv fn remaining_secs(ends_at_ns: u64, now_ns: u64) -> u64 {
     if now_ns >= ends_at_ns { return 0 }
     let left = ends_at_ns - now_ns
